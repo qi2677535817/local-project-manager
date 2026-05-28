@@ -129,18 +129,28 @@ export async function analyzeProject(project, aiConfig) {
   }
 }
 
-export async function analyzeBatch(projects, aiConfig, onUpdate) {
+export async function analyzeBatch(projects, aiConfig, onResult, concurrency = 5) {
   const results = []
-  for (const project of projects) {
-    try {
-      const analysis = await analyzeProject(project, aiConfig)
-      results.push({ id: project.id, success: true, analysis })
-      if (onUpdate) onUpdate(project.id, analysis)
-      // Rate limiting: wait 500ms between requests
-      await new Promise(r => setTimeout(r, 500))
-    } catch (err) {
-      results.push({ id: project.id, success: false, error: err.message })
+  let index = 0
+
+  async function worker() {
+    while (index < projects.length) {
+      const i = index++
+      const project = projects[i]
+      try {
+        const analysis = await analyzeProject(project, aiConfig)
+        const entry = { id: project.id, success: true, analysis }
+        results.push(entry)
+        if (onResult) onResult(entry)
+      } catch (err) {
+        const entry = { id: project.id, success: false, error: err.message }
+        results.push(entry)
+        if (onResult) onResult(entry)
+      }
     }
   }
+
+  const workers = Array.from({ length: Math.min(concurrency, projects.length) }, () => worker())
+  await Promise.all(workers)
   return results
 }

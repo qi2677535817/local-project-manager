@@ -54,10 +54,17 @@ export default function App() {
     const unanalyzed = allProjects.filter(p => !p.aiAnalyzed).map(p => p.id)
     setAnalyzingIds(new Set(unanalyzed))
     try {
-      const result = await analyzeAll()
+      const result = await analyzeAll((event) => {
+        // Real-time: remove each completed project from analyzing set
+        setAnalyzingIds(prev => { const s = new Set(prev); s.delete(event.id); return s })
+        // Update project in local state immediately
+        if (event.success) {
+          setAllProjects(prev => prev.map(p => p.id === event.id ? { ...p, ...event.analysis, aiAnalyzed: true } : p))
+          setProjects(prev => prev.map(p => p.id === event.id ? { ...p, ...event.analysis, aiAnalyzed: true } : p))
+        }
+      })
       if (result) {
-        const success = result.results?.filter(r => r.success).length || 0
-        showToast(`批量分析完成：成功 ${success} 个`)
+        showToast(`批量分析完成：成功 ${result.success} / ${result.total}`)
       }
     } finally {
       setAnalyzingIds(new Set())

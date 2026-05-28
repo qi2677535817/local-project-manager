@@ -155,12 +155,34 @@ router.post('/analyze-batch', async (req, res) => {
     if (unanalyzed.length === 0) return res.json({ results: [], message: '所有项目已分析完毕' })
 
     const aiConfig = await store.getAiConfig()
-    const results = await analyzeBatch(unanalyzed, aiConfig, async (id, analysis) => {
-      await store.updateProject(id, { ...analysis, aiAnalyzed: true })
+
+    // SSE: stream each result as it completes
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      'Connection': 'keep-alive'
     })
-    res.json({ results })
+
+    res.write(`data: ${JSON.stringify({ type: 'start', total: unanalyzed.length })}\n\n`)
+
+    const concurrency = parseInt(req.body?.concurrency) || 5
+    const results = await analyzeBatch(unanalyzed, aiConfig, async (entry) => {
+      if (entry.success) {
+        await store.updateProject(entry.id, { ...entry.analysis, aiAnalyzed: true })
+      }
+      res.write(`data: ${JSON.stringify({ type: 'result', ...entry })}\n\n`)
+    }, concurrency)
+
+    res.write(`data: ${JSON.stringify({ type: 'done', total: results.length, success: results.filter(r => r.success).length })}\n\n`)
+    res.end()
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    // If headers already sent (SSE started), just end the stream
+    if (res.headersSent) {
+      res.write(`data: ${JSON.stringify({ type: 'error', error: err.message })}\n\n`)
+      res.end()
+    } else {
+      res.status(500).json({ error: err.message })
+    }
   }
 })
 

@@ -58,13 +58,36 @@ export function useProjects() {
     return updated
   }
 
-  const analyzeAll = async () => {
+  const analyzeAll = async (onProgress) => {
     setLoading(true)
     try {
-      const res = await fetch(`${API}/analyze-batch`, { method: 'POST' })
-      const data = await res.json()
+      const res = await fetch(`${API}/analyze-batch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let finalResult = null
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() // keep incomplete line in buffer
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            try {
+              const event = JSON.parse(line.slice(6))
+              if (event.type === 'result' && onProgress) {
+                onProgress(event)
+              } else if (event.type === 'done') {
+                finalResult = event
+              }
+            } catch { /* ignore parse errors */ }
+          }
+        }
+      }
       await fetchProjects()
-      return data
+      return finalResult
     } catch (err) {
       setError(err.message)
     } finally {
